@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 import os
+import hmac
 import json
 import pandas as pd
 from robust_ai import RobustCareerAnalyzer, RobustUniversityAnalyzer
@@ -485,55 +486,13 @@ Be SPECIFIC to their exact profile, not generic."""
         response = ai_service.generate_response(prompt, max_tokens=200, temperature=0.8)
 
         enhanced_reasoning = response.strip()
-        logger.info(f"Enhanced reasoning generated: {enhanced_reasoning[:150]}...")  # Truncate log
+        logger.info("Enhanced reasoning response received")
         return enhanced_reasoning
         
     except Exception as e:
         logger.error(f"Error in enhanced reasoning generation: {e}")
         # Return enhanced base reasoning as fallback
         return f"Your foundation at {user_data.college} combined with your {user_data.age}-year perspective creates meaningful opportunities in {user_data.aspiration}. {base_reasoning}"
-
-# Test endpoint to verify Gemini AI usage
-@app.get("/api/test-ai")
-async def test_ai():
-    """Test endpoint to verify Gemini AI is working and being used"""
-    try:
-        logger.info("🧪 Testing Gemini AI connectivity...")
-        
-        response = ai_service.generate_response(
-            "Respond with exactly: Gemini AI is working! Current timestamp and a random number.",
-            max_tokens=50,
-            temperature=0.7
-        )
-        
-        import time
-        return {
-            "status": "success",
-            "message": "✅ Gemini AI is connected and working!",
-            "ai_response": response,
-            "timestamp": time.time(),
-            "model": "gemini-1.5-flash",
-            "api_key_present": bool(os.getenv("GEMINI_API_KEY"))
-        }
-        
-    except Exception as e:
-        logger.error(f"❌ OpenAI test failed: {e}")
-        return {
-            "status": "error", 
-            "message": f"❌ OpenAI connection failed: {str(e)}",
-            "api_key_present": bool(os.getenv("OPENAI_API_KEY"))
-        }
-    """Convert probability to mystical confidence level"""
-    if probability >= 0.8:
-        return "The stars align powerfully in your favor"
-    elif probability >= 0.6:
-        return "The cosmic forces show strong promise"
-    elif probability >= 0.4:
-        return "The universe whispers of potential"
-    elif probability >= 0.2:
-        return "A challenging but possible path lies ahead"
-    else:
-        return "The journey requires extraordinary determination"
 
 # ============================================================================
 # AI ORACLE FUNCTIONS
@@ -671,7 +630,7 @@ async def get_success_probability(user_data: UserInput, college_tier: str, colle
 
         response = ai_service.generate_response(prompt, max_tokens=150, temperature=0.6)
 
-        logger.info(f"Groq Probability Analysis Response: {response[:200]}...")  # Truncate log
+        logger.info("Probability analysis response received")
         
         # Parse the response
         prob_match = re.search(r'PROBABILITY:\s*([\d.]+)', response)
@@ -688,7 +647,7 @@ async def get_success_probability(user_data: UserInput, college_tier: str, colle
             return probability, reasoning
         
         # Fallback parsing attempt
-        numbers = re.findall(r'0\.\d+|\d+\.\d+', content)
+        numbers = re.findall(r'0\.\d+|\d+\.\d+', response)
         if numbers:
             probability = float(numbers[0])
             probability = max(0.1, min(0.95, probability))
@@ -734,6 +693,15 @@ async def get_success_probability(user_data: UserInput, college_tier: str, colle
 # API ENDPOINTS
 # ============================================================================
 
+def require_admin(request: Request):
+    token = os.getenv("ADMIN_API_TOKEN", "").strip()
+    if not token:
+        raise HTTPException(status_code=503, detail="Administration is not configured.")
+    scheme, _, provided = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(provided.encode("utf-8"), token.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Unauthorized.")
+
+
 @app.get("/api/health", response_model=HealthCheckResponse)
 async def health_check():
     """Health check endpoint"""
@@ -743,7 +711,7 @@ async def health_check():
         version="1.0.0"
     )
 
-@app.get("/api/test-ai")
+@app.get("/api/test-ai", dependencies=[Depends(require_admin)])
 async def test_ai():
     """Test endpoint to verify Groq AI is working"""
     try:
@@ -765,7 +733,7 @@ async def test_ai():
         logger.error(f"❌ Groq AI test failed: {e}")
         return {
             "status": "error", 
-            "message": f"❌ Groq AI connection failed: {str(e)}",
+            "message": "Groq AI connection failed.",
             "api_key_present": bool(os.getenv("GROQ_API_KEY"))
         }
 
@@ -783,7 +751,7 @@ async def predict_destiny(user_input: UserInput, request: Request):
     6. Determines wealth percentile ranking
     """
     try:
-        logger.info(f"Processing destiny prediction for {user_input.name}")
+        logger.info("Processing destiny prediction")
         
         # Step 1: University Analysis
         college_tier, college_rank = await find_university_tier(user_input.college)
@@ -802,14 +770,14 @@ async def predict_destiny(user_input: UserInput, request: Request):
         probability, reasoning = await get_success_probability(
             user_input, college_tier, college_rank
         )
-        logger.info(f"✅ Groq Success probability: {probability:.2f} - {reasoning}")
+        logger.info("Success probability calculated")
         
         # Step 4: FINAL AI REASONING ENHANCEMENT (Third LLM Call)
         logger.info("🚀 CALLING GROQ for final reasoning enhancement...")
         enhanced_reasoning = await get_enhanced_reasoning(
             user_input, college_tier, lifetime_nw, ten_year_nw, probability, reasoning
         )
-        logger.info(f"✅ Groq Enhanced reasoning: {enhanced_reasoning}")
+        logger.info("Enhanced reasoning generated")
         
         # Step 4: Final Calculation (DO NOT multiply by probability - that's success chance, not income reduction)
         final_lifetime_nw = lifetime_nw
@@ -834,50 +802,34 @@ async def predict_destiny(user_input: UserInput, request: Request):
             oracle_confidence=oracle_confidence
         )
         
-        # Save to database (async, don't wait for completion)
-        try:
-            # Get client info for tracking
-            client_ip = request.client.host if request.client else "unknown"
-            user_agent = request.headers.get("user-agent", "unknown")
-            
-            # Prepare data for database
-            user_data_dict = {
-                "name": user_input.name,
-                "age": user_input.age,
-                "university": user_input.university,
-                "aspiration": user_input.aspiration,
-                "country": user_input.country,
-                "session_id": f"{client_ip}_{user_input.name}_{user_input.age}",
-                "ip_address": client_ip,
-                "user_agent": user_agent
-            }
-            
-            prediction_data_dict = {
-                "predicted_lifetime_nw": final_lifetime_nw,
-                "predicted_10_year_nw": final_ten_year_nw,
-                "rank_band": rank_band,
-                "reasoning": enhanced_reasoning,
-                "college_tier": college_tier,
-                "college_rank": college_rank,
-                "success_probability": probability,
-                "oracle_confidence": oracle_confidence
-            }
-            
-            # Save to database (fire and forget)
-            asyncio.create_task(
-                database_service.save_prediction(user_data_dict, prediction_data_dict)
-            )
-            
-        except Exception as db_error:
-            logger.warning(f"⚠️ Database save failed (continuing without saving): {db_error}")
-        
+        # Analytics are disabled unless the operator explicitly enables them.
+        if os.getenv("SAVE_PREDICTIONS", "").lower() == "true":
+            try:
+                user_data_dict = {
+                    "university": user_input.college,
+                    "aspiration": user_input.aspiration,
+                    "country": user_input.country,
+                }
+                prediction_data_dict = {
+                    "predicted_lifetime_nw": final_lifetime_nw,
+                    "predicted_10_year_nw": final_ten_year_nw,
+                    "rank_band": rank_band,
+                    "college_tier": college_tier,
+                    "college_rank": college_rank,
+                    "success_probability": probability,
+                    "oracle_confidence": oracle_confidence,
+                }
+                asyncio.create_task(database_service.save_prediction(user_data_dict, prediction_data_dict))
+            except Exception:
+                logger.warning("Database save failed; continuing without saving.")
+
         return prediction_response
         
     except Exception as e:
         logger.error(f"Error processing prediction: {e}")
         raise HTTPException(
             status_code=500, 
-            detail=f"🔮 The Oracle encountered a disturbance in the cosmic forces: {str(e)}"
+            detail="The prediction service encountered an error."
         )
 
 @app.get("/api/universities")
@@ -889,7 +841,7 @@ async def list_universities():
     universities = university_data['university_name'].tolist()[:100]  # Limit to first 100
     return {"universities": universities}
 
-@app.get("/api/stats")
+@app.get("/api/stats", dependencies=[Depends(require_admin)])
 async def get_database_stats():
     """Get database statistics and insights"""
     try:
@@ -899,9 +851,10 @@ async def get_database_stats():
         logger.error(f"Error getting stats: {e}")
         return {"error": "Unable to fetch statistics"}
 
-@app.get("/api/recent-predictions")
+@app.get("/api/recent-predictions", dependencies=[Depends(require_admin)])
 async def get_recent_predictions(limit: int = 20):
-    """Get recent predictions (anonymized)"""
+    limit = max(1, min(limit, 100))
+    """Get recent prediction analytics for authorized administrators."""
     try:
         predictions = await database_service.get_recent_predictions(limit)
         return {"predictions": predictions}

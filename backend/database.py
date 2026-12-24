@@ -68,8 +68,6 @@ class DatabaseService:
             prediction_doc = {
                 "timestamp": datetime.utcnow(),
                 "user_input": {
-                    "name": user_input.get("name"),
-                    "age": user_input.get("age"),
                     "university": user_input.get("university"),
                     "aspiration": user_input.get("aspiration"),
                     "country": user_input.get("country")
@@ -83,10 +81,6 @@ class DatabaseService:
                     "success_probability": prediction_result.get("success_probability"),
                     "oracle_confidence": prediction_result.get("oracle_confidence")
                 },
-                "reasoning": prediction_result.get("reasoning", ""),
-                "session_id": user_input.get("session_id", "unknown"),
-                "ip_address": user_input.get("ip_address", "unknown"),
-                "user_agent": user_input.get("user_agent", "unknown")
             }
             
             # Insert into database
@@ -150,7 +144,6 @@ class DatabaseService:
             cursor = self.predictions_collection.find(
                 {},
                 {
-                    "user_input.name": 1,
                     "user_input.aspiration": 1,
                     "user_input.university": 1,
                     "prediction_result.predicted_lifetime_nw": 1,
